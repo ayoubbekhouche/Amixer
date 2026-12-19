@@ -134,7 +134,7 @@ fun RoundBtn(res: Int, back: Int, tint: Int, size: Int, radius: Int, onClick: ()
 @Composable
 fun ColorPicker(color: Int, onColor: (Int) -> Unit) {
     val dark = LocalDark.current
-    val presets = listOf(0L, 0xFF8E6CFF, 0xFF3D8BFF, 0xFF00C2A8, 0xFF4CD964, 0xFFFFC53D, 0xFFFF8A3D, 0xFFFF4D6D, 0xFFFFFFFF)
+    val presets = listOf(0L, 0xFFFF2E3F, 0xFF8E6CFF, 0xFF3D8BFF, 0xFF00C2A8, 0xFF4CD964, 0xFFFFC53D, 0xFFFF8A3D, 0xFFFFFFFF)
         .map { it.toInt() }
     val eff = if (color == 0) Pal.defaultFill(dark) else color
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -238,6 +238,7 @@ class MainActivity : ComponentActivity() {
 
     private fun grantAll(onDone: (String) -> Unit) {
         Thread {
+          try {
             val out = StringBuilder()
             if (!Sh.ready()) {
                 Sh.request(11)
@@ -266,6 +267,9 @@ class MainActivity : ComponentActivity() {
                 onDone(out.toString())
                 tick++
             }
+          } catch (t: Throwable) {
+            runOnUiThread { onDone(t.message ?: t.toString()); tick++ }
+          }
         }.start()
     }
 
@@ -310,22 +314,37 @@ class MainActivity : ComponentActivity() {
             c.isAppearanceLightNavigationBars = !dark
         }
         val pal = Pal.of(dark, ui.bar)
-        val winBg = if (dark) 0xFF10131A.toInt() else 0xFFF8F9FF.toInt()
+        val winBg = if (dark) 0xFF000000.toInt() else 0xFFFFF7F7.toInt()
         SideEffect { window.setBackgroundDrawable(ColorDrawable(winBg)) }
+        // Android 18 beta look: deep black surfaces, vivid red accents.
         val colors = if (dark) darkColorScheme(
             primary = Color(pal.fill), onPrimary = Color(pal.onFill),
-            background = Color(0xFF10131A), onBackground = Color(0xFFE3E8F7),
-            surface = Color(0xFF10131A), onSurface = Color(0xFFE3E8F7),
-            surfaceVariant = Color(0xFF2E3447), onSurfaceVariant = Color(0xFFC3D0F5),
-            surfaceContainerHighest = Color(0xFF232838), secondaryContainer = Color(0xFF2E3447),
-            onSecondaryContainer = Color(0xFFE3E8F7)
+            primaryContainer = Color(0xFF4A0A10), onPrimaryContainer = Color(0xFFFFD9DC),
+            secondary = Color(0xFFFF8A94), onSecondary = Color(0xFF2A0508),
+            secondaryContainer = Color(0xFF2B1114), onSecondaryContainer = Color(0xFFFFD9DC),
+            tertiary = Color(0xFFFFB3BA), onTertiary = Color(0xFF2A0508),
+            background = Color(0xFF000000), onBackground = Color(0xFFFFFFFF),
+            surface = Color(0xFF0A0A0C), onSurface = Color(0xFFFFFFFF),
+            surfaceVariant = Color(0xFF1C1C20), onSurfaceVariant = Color(0xFFFFC9CD),
+            surfaceContainerLowest = Color(0xFF000000), surfaceContainerLow = Color(0xFF0E0E10),
+            surfaceContainer = Color(0xFF141416), surfaceContainerHigh = Color(0xFF1A1A1E),
+            surfaceContainerHighest = Color(0xFF222228),
+            outline = Color(0xFF5A3A3E), outlineVariant = Color(0xFF332326),
+            error = Color(0xFFFF2E3F), onError = Color(0xFFFFFFFF)
         ) else lightColorScheme(
             primary = Color(pal.fill), onPrimary = Color(pal.onFill),
-            background = Color(0xFFF8F9FF), onBackground = Color(0xFF1D2433),
-            surface = Color(0xFFF8F9FF), onSurface = Color(0xFF1D2433),
-            surfaceVariant = Color(0xFFE1E6F4), onSurfaceVariant = Color(0xFF465C90),
-            surfaceContainerHighest = Color(0xFFE9EDF8), secondaryContainer = Color(0xFFDCE4F7),
-            onSecondaryContainer = Color(0xFF1D2433)
+            primaryContainer = Color(0xFFFFD9DC), onPrimaryContainer = Color(0xFF4A0A10),
+            secondary = Color(0xFF8A1220), onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFFFE3E5), onSecondaryContainer = Color(0xFF4A0A10),
+            tertiary = Color(0xFF8A1220), onTertiary = Color(0xFFFFFFFF),
+            background = Color(0xFFFFF7F7), onBackground = Color(0xFF1A0508),
+            surface = Color(0xFFFFF7F7), onSurface = Color(0xFF1A0508),
+            surfaceVariant = Color(0xFFF3E4E4), onSurfaceVariant = Color(0xFF8A1220),
+            surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFFF1F1),
+            surfaceContainer = Color(0xFFFFE9EA), surfaceContainerHigh = Color(0xFFFBE0E1),
+            surfaceContainerHighest = Color(0xFFF6D7D9),
+            outline = Color(0xFFC79AA0), outlineVariant = Color(0xFFEAD3D5),
+            error = Color(0xFFC40018), onError = Color(0xFFFFFFFF)
         )
         CompositionLocalProvider(
             LocalAr provides isAr,

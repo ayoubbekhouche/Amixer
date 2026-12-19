@@ -26,7 +26,7 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 
-// Horizontal slider in the Android 17 style: filled pill, thin thumb bar, light track with an icon.
+// Horizontal slider in the Android 18 beta style: filled pill, thin thumb bar, light track with an icon.
 class HSlider(ctx: Context) : View(ctx) {
     var value = 0f
         set(v) { field = v.coerceIn(0f, 1f); invalidate() }
@@ -44,6 +44,8 @@ class HSlider(ctx: Context) : View(ctx) {
     private val path = Path()
     private val rect = RectF()
     private val radii = FloatArray(8)
+    private var grad: LinearGradient? = null
+    private var gradKey = 0
 
     fun setIconRes(res: Int) {
         if (res == iconRes && tintIcon && icon != null) return
@@ -62,8 +64,20 @@ class HSlider(ctx: Context) : View(ctx) {
     }
 
     private fun fillPaint(col: Int, alpha: Int) {
+        paint.shader = null
         paint.color = col
         paint.alpha = Color.alpha(col) * alpha / 255
+    }
+
+    // Red gradient along the bar, cached so dragging allocates nothing.
+    private fun gradPaint(w: Float, alpha: Int) {
+        val key = w.toInt() * 31 + pal.fill
+        if (grad == null || key != gradKey) {
+            gradKey = key
+            grad = LinearGradient(0f, 0f, w, 0f, pal.fillEnd, pal.fill, Shader.TileMode.CLAMP)
+        }
+        paint.shader = grad
+        paint.alpha = alpha
     }
 
     private fun rr(l: Float, t: Float, r: Float, b: Float, tl: Float, tr: Float, br: Float, bl: Float) {
@@ -79,7 +93,7 @@ class HSlider(ctx: Context) : View(ctx) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val d = resources.displayMetrics.density
-        val bh = minOf(h, 26f * d)
+        val bh = minOf(h, 30f * d)
         val top = (h - bh) / 2f
         val tw = 3f * d
         val gap = 4f * d
@@ -94,7 +108,7 @@ class HSlider(ctx: Context) : View(ctx) {
         if (rtl) c.scale(-1f, 1f, w / 2f, h / 2f)
         if (fillEnd > 0f) {
             rr(0f, top, fillEnd, top + bh, big, small, small, big)
-            fillPaint(pal.fill, a)
+            gradPaint(w, a)
             c.drawPath(path, paint)
         }
         if (trackStart < w) {
@@ -161,6 +175,8 @@ class VSlider(ctx: Context) : View(ctx) {
     private val path = Path()
     private val rect = RectF()
     private val radii = FloatArray(8)
+    private var grad: LinearGradient? = null
+    private var gradKey = 0
 
     fun setIconRes(res: Int) {
         if (res == iconRes && tintIcon && icon != null) return
@@ -179,8 +195,20 @@ class VSlider(ctx: Context) : View(ctx) {
     }
 
     private fun fillPaint(col: Int, alpha: Int) {
+        paint.shader = null
         paint.color = col
         paint.alpha = Color.alpha(col) * alpha / 255
+    }
+
+    // Red gradient up the bar, cached so dragging allocates nothing.
+    private fun gradPaint(h: Float, alpha: Int) {
+        val key = h.toInt() * 31 + pal.fill
+        if (grad == null || key != gradKey) {
+            gradKey = key
+            grad = LinearGradient(0f, h, 0f, 0f, pal.fillEnd, pal.fill, Shader.TileMode.CLAMP)
+        }
+        paint.shader = grad
+        paint.alpha = alpha
     }
 
     private fun rr(l: Float, t: Float, r: Float, b: Float, tl: Float, tr: Float, br: Float, bl: Float) {
@@ -197,7 +225,7 @@ class VSlider(ctx: Context) : View(ctx) {
         if (w <= 0f || h <= 0f) return
         val d = resources.displayMetrics.density
         val scale = Prefs.float(context, "bar_size", 1f).coerceIn(0.5f, 2.5f)
-        val bw = minOf(w, 30f * d * scale)
+        val bw = minOf(w, 34f * d * scale)
         val left = (w - bw) / 2f
         val tw = 3f * d * scale
         val gap = 3f * d * scale
@@ -210,7 +238,7 @@ class VSlider(ctx: Context) : View(ctx) {
 
         if (fillTop < h) {
             rr(left, fillTop, left + bw, h, small, small, big, big)
-            fillPaint(pal.fill, a)
+            gradPaint(h, a)
             c.drawPath(path, paint)
         }
         if (trackBottom > 0f) {
@@ -259,7 +287,7 @@ class VSlider(ctx: Context) : View(ctx) {
     }
 }
 
-// Volume panel drawn over every app, styled like the Android 17 volume sheet.
+// Volume panel drawn over every app: deep black sheet, vivid red bars, Android 18 beta style.
 class Panel(private val ctx: Context) {
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val h = Handler(Looper.getMainLooper())
@@ -411,7 +439,7 @@ class Panel(private val ctx: Context) {
         r.removeAllViews()
         sliders.clear()
         appSliders.clear()
-        val pal = Pal.of(Prefs.dark(ctx), Prefs.bar(ctx))
+        val pal = Pal.of(true, Prefs.bar(ctx)) // panel is always deep black + red
         val am = Aud.am(ctx)
         lastRinger = am.ringerMode
         val route = Aud.route(ctx)
@@ -424,7 +452,7 @@ class Panel(private val ctx: Context) {
         val col = LinearLayout(ctx)
         col.orientation = LinearLayout.VERTICAL
         col.gravity = Gravity.CENTER_HORIZONTAL
-        col.setPadding(dp(6), dp(8), dp(6), dp(6))
+        col.setPadding(dp(8), dp(10), dp(8), dp(8))
 
         val cols = LinearLayout(ctx)
         cols.orientation = LinearLayout.HORIZONTAL
@@ -482,8 +510,9 @@ class Panel(private val ctx: Context) {
 
         val sheet = FrameLayout(ctx)
         val sheetBg = GradientDrawable()
-        sheetBg.cornerRadius = dp(22).toFloat()
+        sheetBg.cornerRadius = dp(30).toFloat()
         sheetBg.setColor(pal.sheet)
+        sheetBg.setStroke(dp(1), pal.stroke)
         sheet.background = sheetBg
         sheet.isClickable = true
         sheet.addView(col)
@@ -527,10 +556,10 @@ object PanelHost {
     }
 
     fun refresh() {
-        main.post { panel?.refresh() }
+        main.post { try { panel?.refresh() } catch (_: Throwable) { } }
     }
 
     fun reload() {
-        main.post { panel?.reload() }
+        main.post { try { panel?.reload() } catch (_: Throwable) { } }
     }
 }

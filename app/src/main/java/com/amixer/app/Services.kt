@@ -39,12 +39,14 @@ class VolumeService : Service() {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            val stream = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
-            if (KeyService.running && Prefs.bool(c, "replace", true)) {
-                PanelHost.refresh()
-            } else if (Prefs.bool(c, "auto", true)) {
-                PanelHost.show(c, stream)
-            }
+            try {
+                val stream = i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                if (KeyService.running && Prefs.bool(c, "replace", true)) {
+                    PanelHost.refresh()
+                } else if (Prefs.bool(c, "auto", true)) {
+                    PanelHost.show(c, stream)
+                }
+            } catch (_: Throwable) { }
         }
     }
 
@@ -68,28 +70,59 @@ class VolumeService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
+    // IMPORTANCE_MIN hid the notification in the shade on many phones, and an
+    // existing channel keeps its old importance, so the fixed channel gets a new id.
+    // IMPORTANCE_LOW stays silent but visible.
+    private fun foreground(): Boolean {
         Str.isAr = Prefs.arabic(this)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel("amixer", "Amixer", NotificationManager.IMPORTANCE_MIN))
+        try { if (nm.getNotificationChannel("amixer") != null) nm.deleteNotificationChannel("amixer") } catch (_: Throwable) { }
+        val ch = NotificationChannel("amixer_v2", "Amixer", NotificationManager.IMPORTANCE_LOW)
+        ch.setShowBadge(false)
+        nm.createNotificationChannel(ch)
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = NotificationCompat.Builder(this, "amixer")
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(this, "amixer_v2")
+            .setSmallIcon(R.drawable.ic_music)
+            .setColor(0xFFFF2E3F.toInt())
             .setContentTitle("Amixer")
             .setContentText(Str.t("notif_text"))
             .setContentIntent(open)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
+        // A service started with startForegroundService must reach startForeground
+        // quickly or Android kills the whole app. Never swallow that failure:
+        // retry without the type, and stop cleanly if even that is refused.
         try {
             ServiceCompat.startForeground(
                 this, 7, n,
                 if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+            return true
         } catch (_: Throwable) { }
-        ContextCompat.registerReceiver(
-            this, receiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_EXPORTED)
+        return try {
+            ServiceCompat.startForeground(this, 7, n, 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        if (!foreground()) {
+            stopSelf()
+            return
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this, receiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_EXPORTED)
+        } catch (_: Throwable) { }
         try {
             Aud.am(this).registerAudioPlaybackCallback(playback, Handler(Looper.getMainLooper()))
         } catch (_: Throwable) { }
@@ -99,7 +132,19 @@ class VolumeService : Service() {
         Bg.io.execute { try { Access.autoSetup(applicationContext) } catch (_: Throwable) { } }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Re-post the notification on every start so it cannot silently vanish
+        // after a system kill/restart cycle.
+        if (!foreground()) stopSelf()
+        return START_STICKY
+    }
+
+    // Swiping the app from recents kills the service on many phones and the
+    // notification disappears with it; restart while the process is still alive.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (Prefs.bool(this, "service", true)) start(this)
+        super.onTaskRemoved(rootIntent)
+    }
 
     override fun onDestroy() {
         try { unregisterReceiver(receiver) } catch (_: Throwable) { }
@@ -125,6 +170,11 @@ class KeyService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
+    override fun onDestroy() {
+        running = false
+        super.onDestroy()
+    }
+
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
@@ -135,20 +185,27 @@ class KeyService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (!Prefs.bool(this, "replace", true)) return false
-        val code = event.keyCode
-        if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) return false
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            val stream = Aud.primaryStream(this)
-            Aud.adjust(this, stream, code == KeyEvent.KEYCODE_VOLUME_UP)
-            PanelHost.show(this, stream)
+        // An uncaught throw here kills the accessibility service (and the panel with it).
+        return try {
+            if (!Prefs.bool(this, "replace", true)) return false
+            val code = event.keyCode
+            if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val stream = Aud.primaryStream(this)
+                Aud.adjust(this, stream, code == KeyEvent.KEYCODE_VOLUME_UP)
+                PanelHost.show(this, stream)
+            }
+            true
+        } catch (_: Throwable) {
+            false
         }
-        return true
     }
 }
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (Prefs.bool(c, "service", true)) VolumeService.start(c)
+        val a = i.action
+        if ((a == Intent.ACTION_BOOT_COMPLETED || a == Intent.ACTION_MY_PACKAGE_REPLACED) &&
+            Prefs.bool(c, "service", true)) VolumeService.start(c)
     }
 }

@@ -129,23 +129,36 @@ object Prefs {
 }
 
 
-// ───────────── Android 17 style palette ─────────────
+// ───────────── Android 18 beta style palette: deep black, vivid red ─────────────
 object Pal {
-    class P(val sheet: Int, val fill: Int, val onFill: Int, val track: Int, val onTrack: Int, val label: Int, val muted: Int)
+    // fillEnd is the far end of the fill gradient; stroke is the sheet's thin rim.
+    class P(
+        val sheet: Int, val fill: Int, val fillEnd: Int, val onFill: Int,
+        val track: Int, val onTrack: Int, val label: Int, val muted: Int, val stroke: Int
+    )
 
     private fun lum(c: Int): Double = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0
 
-    fun defaultFill(dark: Boolean): Int = if (dark) 0xFFA9C2FF.toInt() else 0xFF465C90.toInt()
+    // Vivid expressive red, the same in both themes so the bar always reads black + red.
+    fun defaultFill(dark: Boolean): Int = 0xFFFF2E3F.toInt()
+
+    private fun shade(c: Int, f: Float): Int = Color.rgb(
+        (Color.red(c) * f).toInt().coerceIn(0, 255),
+        (Color.green(c) * f).toInt().coerceIn(0, 255),
+        (Color.blue(c) * f).toInt().coerceIn(0, 255)
+    )
 
     fun of(dark: Boolean, custom: Int = 0): P {
         val fill = if (custom == 0) defaultFill(dark) else custom
-        val onFill = when {
-            custom == 0 -> if (dark) 0xFF0E2A5E.toInt() else 0xFFFFFFFF.toInt()
-            lum(fill) > 0.6 -> 0xFF1B1730.toInt()
-            else -> Color.WHITE
-        }
-        return if (dark) P(0xF01B1F2E.toInt(), fill, onFill, 0xFF2E3447.toInt(), 0xFFC3D0F5.toInt(), 0xFFE3E8F7.toInt(), 0xB3E3E8F7.toInt())
-        else P(0xF0CBD5EA.toInt(), fill, onFill, 0xFFF2F4FB.toInt(), 0xFF465C90.toInt(), 0xFF1D2433.toInt(), 0xB31D2433.toInt())
+        val onFill = if (lum(fill) > 0.6) 0xFF1A0508.toInt() else Color.WHITE
+        // The sheet is always deep black; only the in-app track adapts to the theme.
+        return if (dark) P(
+            0xF50A0A0C.toInt(), fill, shade(fill, 0.62f), onFill,
+            0xFF26262C.toInt(), 0xFFFF9AA3.toInt(), 0xFFFFFFFF.toInt(), 0xB3FFFFFF.toInt(), 0x40FF2E3F
+        ) else P(
+            0xF50A0A0C.toInt(), fill, shade(fill, 0.62f), onFill,
+            0xFFF3E4E4.toInt(), 0xFF8A1220.toInt(), 0xFF1A0508.toInt(), 0xB31A0508.toInt(), 0x40FF2E3F
+        )
     }
 }
 
@@ -179,10 +192,29 @@ object Sh {
     fun run(command: String): Pair<Int, String> {
         return try {
             val p = newProcess(arrayOf("sh", "-c", command))
-            val out = p.inputStream.bufferedReader().readText()
-            val err = p.errorStream.bufferedReader().readText()
-            val code = p.waitFor()
-            code to (if (code == 0) out else err.ifBlank { out }).trim()
+            // Reading stdout to the end before stderr deadlocks when the command
+            // fills the stderr pipe; merge the streams and cap the wait so the
+            // single background thread can never hang forever.
+            val out = StringBuilder()
+            val reader = Thread {
+                try {
+                    p.inputStream.bufferedReader().forEachLine { synchronized(out) { out.append(it).append('\n') } }
+                } catch (_: Throwable) { }
+            }
+            val errReader = Thread {
+                try {
+                    p.errorStream.bufferedReader().forEachLine { synchronized(out) { out.append(it).append('\n') } }
+                } catch (_: Throwable) { }
+            }
+            reader.isDaemon = true; errReader.isDaemon = true
+            reader.start(); errReader.start()
+            val done = p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+            if (!done) {
+                try { p.destroy() } catch (_: Throwable) { }
+                return -1 to "timeout"
+            }
+            reader.join(500); errReader.join(500)
+            p.exitValue() to synchronized(out) { out.toString() }.trim()
         } catch (t: Throwable) {
             -1 to (t.message ?: t.toString())
         }
@@ -373,7 +405,7 @@ object PerApp {
     private var getConfigs: java.lang.reflect.Method? = null
     private val modified = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    private fun ensure(): Boolean {
+    @Synchronized private fun ensure(): Boolean {
         if (!bypassed) {
             bypassed = true
             try { HiddenApiBypass.addHiddenApiExemptions("L") } catch (_: Throwable) { }
@@ -397,7 +429,10 @@ object PerApp {
         return try {
             (getConfigs!!.invoke(svc) as? List<*>)?.filterNotNull() ?: emptyList()
         } catch (t: Throwable) {
+            // Shizuku died or restarted: drop the stale binder so the next
+            // call reconnects instead of failing forever.
             svc = null
+            getConfigs = null
             lastError = (t.cause ?: t).toString()
             emptyList()
         }
